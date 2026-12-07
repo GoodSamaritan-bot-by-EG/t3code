@@ -932,6 +932,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
   override fun presentImageViewer(
     items: Array<ImageViewerItem>,
     selectedIndex: Double,
+    labels: ImageViewerLabels,
     onDismiss: Callback<() -> Unit>,
   ) {
     onDismiss.callAndForget()
@@ -974,7 +975,15 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
         try {
           if (url.startsWith("file://")) retriever.setDataSource(android.net.Uri.parse(url).path)
           else retriever.setDataSource(url, HashMap())
-          val frame = retriever.getFrameAtTime(0) ?: error("The video has no frame to show.")
+          val edge = maxEdge.toInt()
+          // A scaled decode keeps a 4K frame from costing tens of MB per poster.
+          val frame =
+            (if (android.os.Build.VERSION.SDK_INT >= 27) {
+              retriever.getScaledFrameAtTime(
+                0, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, edge, edge)
+            } else {
+              retriever.getFrameAtTime(0)
+            }) ?: error("The video has no frame to show.")
           val scale = minOf(1.0, maxEdge / maxOf(frame.width, frame.height))
           val poster =
             if (scale < 1.0) {
@@ -987,9 +996,14 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
             } else {
               frame
             }
-          java.io.ByteArrayOutputStream().also {
-            poster.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, it)
-          }.toByteArray()
+          try {
+            java.io.ByteArrayOutputStream().also {
+              poster.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, it)
+            }.toByteArray()
+          } finally {
+            if (poster !== frame) poster.recycle()
+            frame.recycle()
+          }
         } finally {
           retriever.release()
         }
